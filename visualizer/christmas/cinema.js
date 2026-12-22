@@ -55,9 +55,9 @@ export function finish(THREE, renderer, W, H, settings = {}) {
   const pass = (material, target) => { quad.material = material; renderer.setRenderTarget(target); renderer.render(qscene, cam); };
 
   const bright = new THREE.ShaderMaterial({
-    uniforms: { map: { value: null }, uThresh: { value: cfg.threshold } }, vertexShader: QUAD_VERT, depthTest: false,
-    fragmentShader: `uniform sampler2D map; uniform float uThresh; varying vec2 vUv;
-      void main(){ vec4 s = texture2D(map, vUv); vec3 c = s.rgb * mix(0.6, 1.0, clamp(s.a, 0.0, 1.0)); float l = max(c.r, max(c.g, c.b));
+    uniforms: { map: { value: null }, uThresh: { value: cfg.threshold }, uBeat: { value: 0 } }, vertexShader: QUAD_VERT, depthTest: false,
+    fragmentShader: `uniform sampler2D map; uniform float uThresh, uBeat; varying vec2 vUv;
+      void main(){ vec4 s = texture2D(map, vUv); vec3 c = s.rgb * mix(0.6 + 0.4 * uBeat, 1.0, clamp(s.a, 0.0, 1.0)); float l = max(c.r, max(c.g, c.b));
         float k = smoothstep(uThresh * 0.6, uThresh * 1.4, l); gl_FragColor = vec4(c * k, 1.0); }`,
   });
   const blur = new THREE.ShaderMaterial({
@@ -77,10 +77,10 @@ export function finish(THREE, renderer, W, H, settings = {}) {
     uniforms: {
       map: { value: main.texture }, b0: { value: levels[0].a.texture }, b1: { value: levels[1].a.texture }, b2: { value: levels[2].a.texture }, b3: { value: levels[3].a.texture },
       uBloom: { value: cfg.bloom }, uGrain: { value: cfg.grain }, uVig: { value: cfg.vignette }, uWarm: { value: cfg.warmth }, uExp: { value: cfg.exposure },
-      uTime: { value: 0 }, uLift: { value: new THREE.Color(0, 0, 0) }, uPush: { value: 0 },
+      uTime: { value: 0 }, uLift: { value: new THREE.Color(0, 0, 0) }, uPush: { value: 0 }, uBeat: { value: 0 },
     },
     vertexShader: QUAD_VERT, depthTest: false,
-    fragmentShader: `uniform sampler2D map, b0, b1, b2, b3; uniform float uBloom, uGrain, uVig, uWarm, uExp, uTime, uPush; uniform vec3 uLift; varying vec2 vUv;
+    fragmentShader: `uniform sampler2D map, b0, b1, b2, b3; uniform float uBloom, uGrain, uVig, uWarm, uExp, uTime, uPush, uBeat; uniform vec3 uLift; varying vec2 vUv;
       vec3 aces(vec3 x){ return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0); }
       float h(vec2 p){ return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
       void main(){
@@ -88,7 +88,7 @@ export function finish(THREE, renderer, W, H, settings = {}) {
         vec4 src = texture2D(map, uv); vec3 c = src.rgb;
         float art = 1.0 - clamp(src.a, 0.0, 1.0);   // 1 on the cover
         vec3 bl = texture2D(b0, uv).rgb * 0.35 + texture2D(b1, uv).rgb * 0.3 + texture2D(b2, uv).rgb * 0.22 + texture2D(b3, uv).rgb * 0.18;
-        vec3 print = c + bl * uBloom * 0.05;
+        vec3 print = c * (1.0 + uBeat * 0.09) + bl * uBloom * 0.05;   // true colours, with a short lift on the beat
         c += bl * uBloom;
         c *= uExp;
         c = aces(c);
@@ -115,7 +115,7 @@ export function finish(THREE, renderer, W, H, settings = {}) {
       renderer.autoClear = true;
       keepMark(THREE, scene);
       renderer.setRenderTarget(main); renderer.clear(); renderer.render(scene, camera);
-      bright.uniforms.map.value = main.texture; bright.uniforms.uThresh.value = cfg.threshold;
+      bright.uniforms.map.value = main.texture; bright.uniforms.uThresh.value = cfg.threshold; bright.uniforms.uBeat.value = comp.uniforms.uBeat.value = pulseBus.v;
       let src = main.texture;
       for (let i = 0; i < levels.length; i++) {
         const L = levels[i];
