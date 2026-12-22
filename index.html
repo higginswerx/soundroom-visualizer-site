@@ -229,7 +229,7 @@ const playIcon = '<svg class="i" viewBox="0 0 24 24"><path d="M7 5l12 7-12 7z"/>
 const pauseIcon = '<svg class="i" viewBox="0 0 24 24"><path d="M8 5v14M16 5v14"/></svg><span>Pause</span>';
 
 const cantMake = await vis.canMake();
-// Phones and tablets: lighter scene thumbnails, keep the screen awake while making, offer the share sheet.
+// Phones and tablets: keep the screen awake while making, offer the share sheet.
 const touch = matchMedia("(pointer: coarse)").matches;
 let wake = null;
 const keepAwake = async () => { try { wake = await navigator.wakeLock?.request("screen"); } catch { wake = null; } };
@@ -237,16 +237,25 @@ const letSleep = () => { wake?.release?.().catch(() => {}); wake = null; };
 document.addEventListener("visibilitychange", () => { if (busy && document.visibilityState === "visible") keepAwake(); });
 
 // ---- The stage ---------------------------------------------------------------------------------
+// The preview is drawn at up to 720p to stay light; the video is always made at full 1080p.
+let previewScale = Math.min(2 / 3, Math.max(1 / 3, canvas.clientWidth * Math.min(2, devicePixelRatio) / vis.W || 2 / 3));
 async function rebuild() {
   if (live) { live.stop(); live = null; }
   if (st) st.dispose();
-  st = await vis.stage(canvas, { cover: coverUrl, name: "" });
+  st = await vis.stage(canvas, { cover: coverUrl, name: "" }, previewScale);
   st.setLook(lookId);
   st.title("", "", false);                       // never any words on the video
+  startPreview();
+}
+function startPreview() {
+  if (live) live.stop();
+  if (audio?.src) URL.revokeObjectURL(audio.src);
   audio = songFile ? new Audio(URL.createObjectURL(songFile)) : new Audio();
   audio.loop = true;
   audio.ontimeupdate = () => { if (songFile) $("clock").textContent = `${fmt(audio.currentTime)} / ${fmt(songSeconds)}`; };
-  live = vis.preview(st, audio, () => opts[lookId]);
+  live = vis.preview(st, audio, () => opts[lookId], undefined, () => {
+    if (previewScale > 0.4) { previewScale = Math.max(1 / 3, previewScale * 0.6); st.setScale(previewScale); st.setLook(lookId); }
+  });
   $("play").innerHTML = playIcon;
   $("play").disabled = !songFile || busy;
   $("empty").hidden = !!(songFile && coverUrl);
@@ -290,7 +299,7 @@ async function takeSong(file) {
   $("clock").textContent = `0:00 / ${fmt(songSeconds)}`;
   if (songSeconds > MAX_SECONDS) note("songNote", `This song is ${fmt(songSeconds)}. The Sound Room takes videos up to 15:00, so you can make and download it, but not submit it.`, "warn");
   else note("songNote", `${fmt(songSeconds)} long. The video will be the same length.`, "");
-  await rebuild();
+  startPreview();                                // the scene is already there: only the sound changes
   refresh();
 }
 
@@ -323,22 +332,24 @@ async function drawThumbs() {
   for (const k in thumbs) delete thumbs[k];
   drawSheet();
   $("sheetHelp").textContent = "Drawing each scene with your cover…";
-  const big = Object.assign(document.createElement("canvas"), { width: 1920, height: 1080 });
+  const big = document.createElement("canvas");
   const small = Object.assign(document.createElement("canvas"), { width: 480, height: 270 });
-  const tst = await vis.stage(big, { cover: coverUrl, name: "" });
+  const tst = await vis.stage(big, { cover: coverUrl, name: "" }, 0.5);
   tst.title("", "", false);
   for (const l of CHRISTMAS_LOOKS) {
     if (run !== thumbRun || busy) break;
     tst.setLook(l.id);
     const f = { beat: 0, spectrum: new Float32Array(64), wave: new Float32Array(256) }, o = vis.defaults(l);
-    const n = touch ? 50 : 150;
-    for (let i = 0; i < n; i++) tst.draw(fake(i / 30 * (150 / n), 1 / 30 * (150 / n), f), o);
+    // Five seconds of music so the scene settles, then only the last moment is drawn.
+    for (let i = 0; i < 149; i++) tst.step(fake(i / 30, 1 / 30, f), o);
+    tst.draw(fake(149 / 30, 1 / 30, f), o);
     small.getContext("2d").drawImage(big, 0, 0, 480, 270);
     thumbs[l.id] = small.toDataURL("image/jpeg", 0.82);
-    drawSheet();
-    await new Promise((r) => setTimeout(r, 0));
+    const pic = $("sheet").children[CHRISTMAS_LOOKS.indexOf(l)]?.querySelector(".pic");
+    if (pic) pic.innerHTML = `<img alt="" src="${thumbs[l.id]}">`;
+    await new Promise((r) => setTimeout(r, 30));   // a pause between scenes keeps the page responsive
   }
-  tst.dispose();
+  tst.dispose(true);
   if (run === thumbRun) $("sheetHelp").textContent = "Each scene, with your cover. Pick one to preview it with your song.";
 }
 

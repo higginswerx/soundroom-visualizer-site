@@ -157,10 +157,12 @@ function plainCover() {
 // One drawing surface: the chosen look, plus the song's title and artist along the bottom.
 // `assets`: { cover: url or "", can: url or "" (a PNG for the Spray tag look), name } → loaded textures.
 // Pictures from another site need CORS headers (Access-Control-Allow-Origin), or the canvas can't be made into video.
-export async function stage(canvas, assets) {
+// `scale`: 1 draws full 1080p (always used for the video); less is lighter, for the preview and pictures.
+export async function stage(canvas, assets, scale = 1) {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: true });
   renderer.setPixelRatio(1);
-  renderer.setSize(W, H, false);
+  const resize = (k) => renderer.setSize(Math.round(W * k), Math.round(H * k), false);
+  resize(scale);
   renderer.autoClear = false;
   const loaded = assets.cover ? await loadImage(assets.cover).catch(() => null) : null;
   const coverImage = loaded || plainCover();
@@ -200,6 +202,10 @@ export async function stage(canvas, assets) {
       g.fillText(String(artist || ""), 4, 212, 1380);
       plateTex.needsUpdate = true;
     },
+    // Changes the drawing size. Call setLook afterwards: a look sizes its buffers when it's made.
+    setScale: resize,
+    // Moves the scene on without drawing it.
+    step(f, opts) { state.update(f, opts); },
     draw(f, opts) {
       state.update(f, opts);
       // A look may draw itself (e.g. through a finishing pass); it must end on the canvas.
@@ -208,10 +214,12 @@ export async function stage(canvas, assets) {
       renderer.clearDepth();
       renderer.render(overlay, overlayCam);
     },
-    dispose() {
+    // freeCanvas: also give the canvas's graphics memory back at once (the canvas can't be drawn on again).
+    dispose(freeCanvas = false) {
       if (state) state.dispose();
       for (const t of [pics.cover, pics.can, plateTex]) if (t) t.dispose();
       renderer.dispose();
+      if (freeCanvas) renderer.forceContextLoss();
     },
   };
 }
@@ -220,9 +228,13 @@ export async function stage(canvas, assets) {
 export const defaults = (look) => Object.fromEntries(look.options.map((o) => [o.key, o.value]));
 
 // ---- Live preview ----------------------------------------------------------------------------
-// Plays the song through an analyser and draws every animation frame until stopped.
-export function preview(st, audio, getOpts, beatGap) {
-  let ctx = null, analyser = null, freq = null, wave = null, running = true, last = performance.now();
+// Plays the song through an analyser and draws until stopped, at the video's 30 frames a second however
+// fast the screen is, and not at all while the canvas is scrolled out of sight. onSlow is called once if
+// the device can't keep up, so the page can draw smaller.
+export function preview(st, audio, getOpts, beatGap, onSlow) {
+  let ctx = null, analyser = null, freq = null, wave = null, running = true, last = performance.now(), seen = true, slow = 0;
+  const watch = new IntersectionObserver((es) => { seen = es[es.length - 1].isIntersecting; });
+  watch.observe(st.canvas);
   const m = meter(beatGap);
   const start = async () => {
     if (!ctx) {
@@ -238,15 +250,22 @@ export function preview(st, audio, getOpts, beatGap) {
   };
   const tick = (now) => {
     if (!running) return;
+    requestAnimationFrame(tick);
+    const gap = now - last;
+    if (!seen) { last = now; return; }
+    if (gap < 1000 / FPS - 4) return;
+    if (onSlow && gap < 1000) {                    // longer gaps are a hidden tab, not a slow device
+      slow = gap > 48 ? slow + 1 : Math.max(0, slow - 0.5);
+      if (slow > 40) { onSlow(); onSlow = null; }
+    }
     const dt = Math.min(0.1, (now - last) / 1000);
     last = now;
     const on = !!ctx && !audio.paused;
     if (on) { analyser.getByteFrequencyData(freq); analyser.getByteTimeDomainData(wave); }
     st.draw(m.measure(now / 1000, dt, on ? freq : null, wave, ctx ? ctx.sampleRate : 48000), getOpts());
-    requestAnimationFrame(tick);
   };
   requestAnimationFrame(tick);
-  return { start, pause: () => audio.pause(), stop() { running = false; audio.pause(); if (ctx) ctx.close(); } };
+  return { start, pause: () => audio.pause(), stop() { running = false; watch.disconnect(); audio.pause(); if (ctx) ctx.close(); } };
 }
 
 // ---- Making the video ------------------------------------------------------------------------
@@ -277,8 +296,10 @@ export async function render({ st, lookId, opts, songBytes, fileName, onProgress
     data.close();
   }
 
-  // The picture, frame by frame.
+  // The picture, frame by frame, always at full size.
+  st.setScale(1);
   st.setLook(lookId);
+  let breath = performance.now();
   const m = meter(beatGap), analyse = offlineAnalyser(mono, RATE), canvas = st.canvas;
   for (let i = 0; i < frames; i++) {
     if (signal.aborted) { video.close(); audio.close(); throw new Error("stopped"); }
@@ -289,7 +310,9 @@ export async function render({ st, lookId, opts, songBytes, fileName, onProgress
     video.encode(frame, { keyFrame: i % KEY_EVERY === 0 });
     frame.close();
     while (video.encodeQueueSize > 4) await new Promise((r) => setTimeout(r, 2));
-    if (i % 15 === 0) { onProgress(i / frames); await new Promise((r) => setTimeout(r, 0)); }
+    if (i % 15 === 0) onProgress(i / frames);
+    // Let the page breathe often, so Stop and scrolling keep working while it renders.
+    if (performance.now() - breath > 40) { await new Promise((r) => setTimeout(r, 0)); breath = performance.now(); }
   }
   await video.flush();
   await audio.flush();

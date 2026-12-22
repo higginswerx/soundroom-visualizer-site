@@ -1,4 +1,4 @@
-import { pulseBus, coverBlend } from "./cinema.js";
+import { pulseBus, coverBlend, res } from "./cinema.js";
 
 // Cover-first pieces for the elegant presets: the round cover centrepiece (with a fine rim, a
 // soft shadow and a halo) placed in a 3D scene, and a palette read from the cover's own colours.
@@ -106,10 +106,10 @@ export function depthField(THREE, { count, box = [26, 16, 30], zNear = 6, palett
     uniforms: {
       uT: { value: 0 }, uFall: { value: 0 }, uSwirl: { value: 0 }, uToward: { value: 0 }, uGlow: { value: 0.5 }, uSparkle: { value: 0 },
       uFocus: { value: 14 }, uAperture: { value: aperture }, uBox: { value: new THREE.Vector3(...box) }, uNear: { value: zNear },
-      uSway: { value: sway }, uMin: { value: sizes[0] }, uMax: { value: sizes[1] }, uPx: { value: 1080 / (2 * Math.tan((35 * Math.PI) / 360)) },
+      uSway: { value: sway }, uMin: { value: sizes[0] }, uMax: { value: sizes[1] }, uPx: { value: 1080 / (2 * Math.tan((35 * Math.PI) / 360)) }, uRes: res,
     },
     vertexShader: `attribute vec4 aSeed; attribute vec3 aColor;
-      uniform float uT, uFall, uSwirl, uToward, uGlow, uSparkle, uFocus, uAperture, uNear, uMin, uMax, uPx, uSway; uniform vec3 uBox;
+      uniform float uT, uFall, uSwirl, uToward, uGlow, uSparkle, uFocus, uAperture, uNear, uMin, uMax, uPx, uRes, uSway; uniform vec3 uBox;
       varying vec3 vC; varying float vA; varying float vBlur;
       void main(){
         vec3 p = position;
@@ -132,7 +132,7 @@ export function depthField(THREE, { count, box = [26, 16, 30], zNear = 6, palett
         vA = energy * uGlow * tw * smoothstep(0.0, 2.5, dist) * (0.55 + 0.45 * aSeed.y);
         vBlur = clamp(coc / 30.0, 0.0, 1.0);
         vC = aColor;
-        gl_PointSize = s;
+        gl_PointSize = max(s * uRes, 1.0);
         gl_Position = projectionMatrix * mv;
       }`,
     fragmentShader: `varying vec3 vC; varying float vA; varying float vBlur;

@@ -28,6 +28,9 @@ export function mellow() {
 // The beat accent shared by every preset: the Beat response wrapper (index.js) sets .v each frame
 // (0..1, jumps on the beat and eases off); the finishing pass turns it into a lift of light and
 // glow and a very slight push of the lens, so every scene visibly lands on the beat.
+// How big the picture is being drawn: 1 for the 1080p video, less for the lighter live preview. Dots are
+// sized in pixels, so they multiply by this to look the same at every size.
+export const res = { value: 1 };
 export const pulseBus = { v: 0, bounce: 0 };   // bounce: a spring kicked on each beat (≈1 at full kick, dips a little below 0 on the rebound)
 const QUAD_VERT = `varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }`;
 
@@ -47,8 +50,9 @@ const keepMark = (THREE, scene) => scene.traverse((o) => {
 export function finish(THREE, renderer, W, H, settings = {}) {
   const cfg = { bloom: 0.6, threshold: 0.75, grain: 0.05, vignette: 0.35, warmth: 0.08, exposure: 1.0, ...settings };
   const rt = (w, h, samples = 0) => new THREE.WebGLRenderTarget(w, h, { type: THREE.HalfFloatType, samples, depthBuffer: samples > 0 });
-  const main = rt(W, H, 4);
-  const levels = [2, 4, 8, 16].map((d) => ({ a: rt(W / d, H / d), b: rt(W / d, H / d), d }));
+  const size = renderer.getDrawingBufferSize(new THREE.Vector2()), pw = size.x, ph = size.y;
+  const main = rt(pw, ph, 4);
+  const levels = [2, 4, 8, 16].map((d) => ({ a: rt(Math.floor(pw / d), Math.floor(ph / d)), b: rt(Math.floor(pw / d), Math.floor(ph / d)), d }));
   const cam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
   const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2));
   const qscene = new THREE.Scene(); qscene.add(quad);
@@ -114,6 +118,7 @@ export function finish(THREE, renderer, W, H, settings = {}) {
       const prevClear = renderer.autoClear;
       renderer.autoClear = true;
       keepMark(THREE, scene);
+      res.value = pw / W;
       renderer.setRenderTarget(main); renderer.clear(); renderer.render(scene, camera);
       bright.uniforms.map.value = main.texture; bright.uniforms.uThresh.value = cfg.threshold; bright.uniforms.uBeat.value = comp.uniforms.uBeat.value = pulseBus.v;
       let src = main.texture;
@@ -177,8 +182,8 @@ export function bokeh(THREE, { count, spread = [20, 12], z = -10, size = [40, 14
   geo.setAttribute("aColor", new THREE.BufferAttribute(col, 3));
   const mat = new THREE.ShaderMaterial({
     transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
-    uniforms: { uT: { value: 0 }, uGlow: { value: 0 }, uDrift: { value: 0 }, uMin: { value: size[0] }, uMax: { value: size[1] }, uRise: { value: rise }, uSpanY: { value: spread[1] }, uPix: { value: 1 }, uLevel: { value: 1 } },
-    vertexShader: `attribute vec4 aSeed; attribute vec3 aColor; uniform float uT, uGlow, uDrift, uMin, uMax, uRise, uSpanY, uPix, uLevel; varying vec3 vC; varying float vA;
+    uniforms: { uT: { value: 0 }, uGlow: { value: 0 }, uDrift: { value: 0 }, uMin: { value: size[0] }, uMax: { value: size[1] }, uRise: { value: rise }, uSpanY: { value: spread[1] }, uPix: { value: 1 }, uRes: res, uLevel: { value: 1 } },
+    vertexShader: `attribute vec4 aSeed; attribute vec3 aColor; uniform float uT, uGlow, uDrift, uMin, uMax, uRise, uSpanY, uPix, uRes, uLevel; varying vec3 vC; varying float vA;
       void main(){
         vec3 p = position;
         p.x += sin(uDrift * (0.3 + aSeed.x) + aSeed.y * 6.28) * uSpanY * 0.03;
@@ -189,7 +194,7 @@ export function bokeh(THREE, { count, spread = [20, 12], z = -10, size = [40, 14
         float breathe = 0.75 + 0.25 * sin(uT * (0.4 + aSeed.w) + aSeed.x * 6.28);
         vA = (0.18 + 0.5 * uGlow) * breathe * (0.6 + 0.4 * aSeed.y) * uLevel;
         vC = aColor;
-        gl_PointSize = s * uPix * (projectionMatrix[3][3] > 0.5 ? 1.0 : 10.0 / max(1.0, -mv.z));
+        gl_PointSize = s * uPix * uRes * (projectionMatrix[3][3] > 0.5 ? 1.0 : 10.0 / max(1.0, -mv.z));
         gl_Position = projectionMatrix * mv;
       }`,
     fragmentShader: `varying vec3 vC; varying float vA;
