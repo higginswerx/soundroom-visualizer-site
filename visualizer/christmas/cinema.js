@@ -31,6 +31,19 @@ export function mellow() {
 export const pulseBus = { v: 0, bounce: 0 };   // bounce: a spring kicked on each beat (≈1 at full kick, dips a little below 0 on the rebound)
 const QUAD_VERT = `varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }`;
 
+// The cover keeps its own colours: whatever draws it marks its pixels by clearing the frame's alpha
+// (coverBlend), and the finishing pass then skips the film look, the grade and most of the bloom
+// there. Lights drawn over it leave the mark alone (keepMark); solid things in front replace it.
+export const coverBlend = (THREE) => ({
+  transparent: true, blending: THREE.CustomBlending, blendSrc: THREE.SrcAlphaFactor, blendDst: THREE.OneMinusSrcAlphaFactor,
+  blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneMinusSrcAlphaFactor,
+});
+const keepMark = (THREE, scene) => scene.traverse((o) => {
+  for (const m of [].concat(o.material || [])) if (m.blending === THREE.AdditiveBlending) {
+    Object.assign(m, { blending: THREE.CustomBlending, blendSrc: THREE.SrcAlphaFactor, blendDst: THREE.OneFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor });
+  }
+});
+
 export function finish(THREE, renderer, W, H, settings = {}) {
   const cfg = { bloom: 0.6, threshold: 0.75, grain: 0.05, vignette: 0.35, warmth: 0.08, exposure: 1.0, ...settings };
   const rt = (w, h, samples = 0) => new THREE.WebGLRenderTarget(w, h, { type: THREE.HalfFloatType, samples, depthBuffer: samples > 0 });
@@ -44,7 +57,7 @@ export function finish(THREE, renderer, W, H, settings = {}) {
   const bright = new THREE.ShaderMaterial({
     uniforms: { map: { value: null }, uThresh: { value: cfg.threshold } }, vertexShader: QUAD_VERT, depthTest: false,
     fragmentShader: `uniform sampler2D map; uniform float uThresh; varying vec2 vUv;
-      void main(){ vec3 c = texture2D(map, vUv).rgb; float l = max(c.r, max(c.g, c.b));
+      void main(){ vec4 s = texture2D(map, vUv); vec3 c = s.rgb * mix(0.6, 1.0, clamp(s.a, 0.0, 1.0)); float l = max(c.r, max(c.g, c.b));
         float k = smoothstep(uThresh * 0.6, uThresh * 1.4, l); gl_FragColor = vec4(c * k, 1.0); }`,
   });
   const blur = new THREE.ShaderMaterial({
@@ -72,8 +85,10 @@ export function finish(THREE, renderer, W, H, settings = {}) {
       float h(vec2 p){ return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
       void main(){
         vec2 uv = 0.5 + (vUv - 0.5) * (1.0 - uPush);
-        vec3 c = texture2D(map, uv).rgb;
+        vec4 src = texture2D(map, uv); vec3 c = src.rgb;
+        float art = 1.0 - clamp(src.a, 0.0, 1.0);   // 1 on the cover
         vec3 bl = texture2D(b0, uv).rgb * 0.35 + texture2D(b1, uv).rgb * 0.3 + texture2D(b2, uv).rgb * 0.22 + texture2D(b3, uv).rgb * 0.18;
+        vec3 print = c + bl * uBloom * 0.05;
         c += bl * uBloom;
         c *= uExp;
         c = aces(c);
@@ -82,6 +97,7 @@ export function finish(THREE, renderer, W, H, settings = {}) {
         c += vec3(uWarm, uWarm * 0.35, -uWarm * 0.6) * smoothstep(0.35, 1.0, l) * 0.5;
         c += vec3(0.004, 0.001, -0.002) * (1.0 - smoothstep(0.0, 0.35, l));
         c = c + uLift * (1.0 - c);
+        c = mix(c, print, art);
         // Vignette and grain.
         vec2 v = vUv - 0.5; v.x *= 1.25;
         c *= 1.0 - uVig * smoothstep(0.25, 0.85, length(v));
@@ -97,6 +113,7 @@ export function finish(THREE, renderer, W, H, settings = {}) {
     render(renderer, scene, camera, t = 0) {
       const prevClear = renderer.autoClear;
       renderer.autoClear = true;
+      keepMark(THREE, scene);
       renderer.setRenderTarget(main); renderer.clear(); renderer.render(scene, camera);
       bright.uniforms.map.value = main.texture; bright.uniforms.uThresh.value = cfg.threshold;
       let src = main.texture;

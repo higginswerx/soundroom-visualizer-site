@@ -2,7 +2,7 @@
 // on its front like a keepsake. Real reflections slide over the glass as it turns a little on its
 // thread; behind it, tree lights melt into bokeh. The ornament sways gently with the music and the
 // lights behind swell with the level.
-import { finish, mellow, ease, studioEnvironment, pulseBus } from "./cinema.js";
+import { finish, mellow, ease, studioEnvironment, pulseBus, coverBlend } from "./cinema.js";
 import { coverPalette, depthField, glowWall } from "./cover-kit.js";
 
 export default {
@@ -42,7 +42,7 @@ export default {
     const grad = g.createRadialGradient(128, 128, 118, 128, 128, 126); grad.addColorStop(0, "#fff"); grad.addColorStop(1, "#000");
     g.fillStyle = grad; g.beginPath(); g.arc(128, 128, 126, 0, Math.PI * 2); g.fill();
     const alphaTex = new THREE.CanvasTexture(am);
-    const printMat = new THREE.MeshPhysicalMaterial({ map: cover, alphaMap: alphaTex, transparent: true, roughness: 0.25, clearcoat: 1, clearcoatRoughness: 0.05, envMapIntensity: 0.6 });
+    const printMat = new THREE.MeshPhysicalMaterial({ map: cover, alphaMap: alphaTex, ...coverBlend(THREE), emissive: 0xffffff, emissiveMap: cover, emissiveIntensity: 0.6, roughness: 0.25, clearcoat: 1, clearcoatRoughness: 0.05, envMapIntensity: 0.6 });
     const print = new THREE.Mesh(capGeo, printMat); orb.add(print);
     // A thin gold ring around the print.
     const ringMat = new THREE.MeshStandardMaterial({ color: 0xd7b46a, metalness: 1, roughness: 0.25 });

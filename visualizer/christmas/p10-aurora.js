@@ -67,23 +67,23 @@ export default {
           float rimM = smoothstep(0.955 * R, 0.962 * R, r);
           c = mix(c, uRim * 0.9, rimM);
           float a = smoothstep(R, R * 0.994, r);
-          float glow = exp(-max(r - R, 0.0) * 14.0) * 0.18;
-          return vec4(c, a) + vec4(uRim * glow, 0.0);
+          return vec4(c, a);
         }
-        vec3 scene0(vec2 uv){
+        vec4 scene0(vec2 uv){   // alpha: 0 on the cover, 1 elsewhere
+         
           vec2 p = (uv - 0.5) * vec2(uAspect, 1.0);
           vec3 c = sky(p, uv);
           vec4 mo = moon(uv);
           c = mix(c, mo.rgb, mo.a);
           float tr = pines(uv);
           c = mix(c, vec3(0.003, 0.006, 0.008), tr);
-          return c;
+          return vec4(c, 1.0 - mo.a * (1.0 - tr));
         }
         void main(){
           vec2 uv = vUv;
-          vec3 c;
+          vec3 c; float keep = 1.0;
           if (uv.y >= HZ) {
-            c = scene0(uv);
+            vec4 s = scene0(uv); c = s.rgb; keep = s.a;
             vec2 q = (uv - vec2(0.5, 0.62)) * vec2(uAspect, 1.0);
             float R = 0.205 * (1.0 + uBreath);
             c += uRim * exp(-max(length(q) - R, 0.0) * 12.0) * 0.12 * step(R, length(q)) * (1.0 - pines(uv));
@@ -92,10 +92,10 @@ export default {
             float depth = (HZ - uv.y) / HZ;
             float rip = sin(uv.y * 260.0 / (0.2 + depth) - uT * 1.2) * 0.0007 * (0.4 + uRip) + fbm(vec2(uv.x * 4.0, uv.y * 60.0 - uT * 0.3)) * 0.0025 * (0.5 + uRip);
             vec2 m = vec2(uv.x + rip, 2.0 * HZ - uv.y + rip * 0.5);
-            c = scene0(m) * (0.55 - depth * 0.3);
+            c = scene0(m).rgb * (0.55 - depth * 0.3);
             c += vec3(0.004, 0.008, 0.014) * (1.0 - depth);
           }
-          gl_FragColor = vec4(c, 1.0);
+          gl_FragColor = vec4(c, keep);
           #include <colorspace_fragment>
         }`,
     });

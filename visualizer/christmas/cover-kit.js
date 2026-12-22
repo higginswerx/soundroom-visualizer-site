@@ -1,4 +1,4 @@
-import { pulseBus } from "./cinema.js";
+import { pulseBus, coverBlend } from "./cinema.js";
 
 // Cover-first pieces for the elegant presets: the round cover centrepiece (with a fine rim, a
 // soft shadow and a halo) placed in a 3D scene, and a palette read from the cover's own colours.
@@ -47,20 +47,21 @@ export function roundCover3D(THREE, cover, radius, { rim = "#d9b26a", halo = "#f
   const shadow = new THREE.Mesh(new THREE.PlaneGeometry(radius * 2.7, radius * 2.7), shadowMat);
   shadow.position.set(radius * 0.05, -radius * 0.08, -0.02);
   const artMat = new THREE.ShaderMaterial({
-    transparent: true,
+    ...coverBlend(THREE),
     uniforms: { map: { value: cover }, uRim: { value: new THREE.Color(rim) }, uGlow: { value: 0 }, uT: { value: 0 }, uTint: { value: new THREE.Color(1, 1, 1) } }, vertexShader: VERT,
     fragmentShader: `uniform sampler2D map; uniform vec3 uRim, uTint; uniform float uGlow, uT; varying vec2 vUv;
+      vec3 film(vec3 x){ return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0); }
       void main(){
         vec2 p = vUv * 2.0 - 1.0; float r = length(p);
         vec3 c = texture2D(map, (p / 0.955) * 0.5 + 0.5).rgb;
         // A soft sheen sweeping slowly across the print.
-        float sweep = smoothstep(0.25, 0.0, abs(p.x * 0.7 + p.y * 0.7 - sin(uT * 0.12) * 1.6)) * 0.06;
+        float sweep = smoothstep(0.25, 0.0, abs(p.x * 0.7 + p.y * 0.7 - sin(uT * 0.12) * 1.6)) * 0.015;
         c += sweep;
         c *= uTint;
         // Fine metallic rim with a highlight at the top left.
         float rimMask = smoothstep(0.955, 0.962, r);
         float hl = 0.55 + 0.45 * dot(normalize(p + 1e-4), normalize(vec2(-0.6, 0.8)));
-        c = mix(c, uRim * (0.55 + 0.7 * hl) * (1.0 + uGlow * 0.4), rimMask);
+        c = mix(c, film(uRim * (0.55 + 0.7 * hl) * (1.0 + uGlow * 0.4)), rimMask);
         gl_FragColor = vec4(c, smoothstep(1.0, 0.993, r));
         #include <colorspace_fragment>
       }`,
