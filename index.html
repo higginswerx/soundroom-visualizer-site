@@ -1,0 +1,587 @@
+<!doctype html>
+<!-- The Sound Room visualizer: add a song and a cover picture, pick a winter scene, make a 1080p
+     MP4 of the whole song, then download it or take it to The Sound Room's submit page.
+     Everything runs in the browser; nothing is uploaded from this page. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The Sound Room - Visualizer</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Alegreya+Sans:wght@400;500;700;800&display=swap">
+<style>
+  :root {
+    color-scheme: dark;
+    /* A late-night listening room: walnut, warm paper, one ember for action. */
+    --ground: #17100d;      /* walnut in shadow: page */
+    --surface: #211813;     /* walnut panel: inspector, tiles */
+    --raised: #2c211b;      /* inputs, hovered tiles */
+    --line: #3d2e25;        /* hairlines between groups */
+    --ink: #f3e8d8;         /* warm paper */
+    --muted: #b9a590;       /* captions, help */
+    --accent: #c9492f;      /* ember: the one action colour, selection, focus */
+    --accent-hi: #de5a3e;
+    --ok: #8cc49a; --warn: #e8b260; --bad: #ec8a78;
+    --r: 8px; --r-sm: 5px;
+    --font: "Alegreya Sans", "Gill Sans", "Segoe UI", system-ui, sans-serif;
+    --s1: 4px; --s2: 8px; --s3: 12px; --s4: 16px; --s5: 24px; --s6: 32px;
+  }
+  * { box-sizing: border-box; min-width: 0; }
+  html { -webkit-text-size-adjust: 100%; }
+  body { margin: 0; background: var(--ground); color: var(--ink); font: 400 17px/1.5 var(--font); }
+  h1, h2, h3 { margin: 0; line-height: 1.2; }
+  h1 { font-size: 1.25rem; font-weight: 800; letter-spacing: .01em; }
+  h2 { font-size: 1.06rem; font-weight: 700; }
+  p { margin: 0; }
+  .help { color: var(--muted); font-size: .94rem; }
+  .num { font-variant-numeric: tabular-nums; }
+
+  header { display: flex; align-items: baseline; gap: var(--s3); flex-wrap: wrap; padding: var(--s4) var(--s5); border-bottom: 1px solid var(--line); }
+  header .help { flex: 1 1 auto; }
+
+  main { max-width: 1480px; margin: 0 auto; padding: var(--s5); display: grid; grid-template-columns: minmax(0, 1fr) 360px; grid-template-areas: "preview side" "scenes side"; column-gap: var(--s5); align-items: start; }
+  #preview { grid-area: preview; } #scenes { grid-area: scenes; } .side { grid-area: side; position: sticky; top: var(--s4); display: grid; gap: var(--s3); }
+  @media (max-width: 980px) {
+    main { grid-template-columns: 1fr; grid-template-areas: "preview" "inputs" "scenes" "work"; padding: var(--s4); row-gap: var(--s4); }
+    .side { display: contents; } #inputs { grid-area: inputs; } #work { grid-area: work; }
+  }
+
+  /* Stage and transport */
+  .frame { position: relative; background: #000; aspect-ratio: 16 / 9; border-radius: var(--r); overflow: hidden; }
+  .frame canvas { width: 100%; height: 100%; display: block; }
+  .frame .empty { position: absolute; inset: 0; display: grid; place-content: center; text-align: center; gap: var(--s2); padding: var(--s5); background: rgba(10, 6, 4, .72); }
+  .frame .empty[hidden] { display: none; }
+  .transport { display: flex; align-items: center; gap: var(--s3); margin-top: var(--s3); flex-wrap: wrap; }
+  .transport .meta { color: var(--muted); }
+
+  /* Scene contact sheet */
+  .sheet-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--s3); margin: var(--s5) 0 var(--s3); flex-wrap: wrap; }
+  .sheet { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: var(--s3); }
+  .scene { all: unset; box-sizing: border-box; cursor: pointer; display: grid; align-content: start; gap: var(--s1); padding: var(--s1); border-radius: var(--r); background: var(--surface); border: 1px solid transparent; transition: background .15s, border-color .15s; }
+  .scene:hover { background: var(--raised); }
+  .scene:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .scene[aria-pressed="true"] { border-color: var(--accent); background: var(--raised); }
+  .scene[aria-disabled="true"] { cursor: default; opacity: .5; }
+  .scene .pic { aspect-ratio: 16 / 9; border-radius: var(--r-sm); background: linear-gradient(135deg, #2a1d17, #120c0a); overflow: hidden; display: grid; place-items: center; }
+  .scene .pic img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .scene .pic span { color: var(--muted); font-size: .85rem; padding: var(--s2); text-align: center; }
+  .scene .name { font-weight: 700; font-size: .98rem; padding: 0 var(--s1); }
+  .scene .about { color: var(--muted); font-size: .85rem; line-height: 1.35; padding: 0 var(--s1) var(--s1); }
+  @media (max-width: 620px) { .sheet { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--s2); } .scene .about { display: none; } .scene .name { font-size: .9rem; padding-bottom: var(--s1); } }
+
+  /* Inspector */
+  aside { background: var(--surface); border-radius: var(--r); padding: var(--s2) var(--s4) var(--s4); }
+  .step { padding: var(--s4) 0; border-bottom: 1px solid var(--line); display: grid; gap: var(--s2); }
+  .step:last-child { border-bottom: 0; }
+  .step-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--s2); }
+  .badge { font-size: .8rem; font-weight: 700; padding: 1px 8px; border-radius: 99px; background: var(--raised); color: var(--muted); white-space: nowrap; }
+  .badge.need { color: var(--warn); }
+  .badge.done { color: var(--ok); }
+
+  .drop { display: flex; align-items: center; gap: var(--s3); padding: var(--s3); border-radius: var(--r); background: var(--raised); border: 1px dashed var(--line); cursor: pointer; }
+  .drop:hover, .drop.over { border-color: var(--muted); }
+  .drop:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .drop input { position: absolute; width: 1px; height: 1px; opacity: 0; }
+  .drop .thumb { width: 64px; height: 64px; border-radius: var(--r-sm); background: #120c0a; flex: none; display: grid; place-items: center; overflow: hidden; }
+  .drop .thumb img { width: 100%; height: 100%; object-fit: cover; }
+  .drop .thumb svg { width: 26px; height: 26px; stroke: var(--muted); fill: none; stroke-width: 1.6; }
+  .drop strong { display: block; font-weight: 700; overflow-wrap: anywhere; }
+  .note { font-size: .92rem; }
+  .note.warn { color: var(--warn); } .note.bad { color: var(--bad); } .note.ok { color: var(--ok); }
+
+  .field { display: grid; gap: 2px; font-size: .95rem; }
+  .field .row { display: flex; align-items: center; gap: var(--s3); }
+  input[type=range] { flex: 1; accent-color: var(--accent); height: 28px; }
+  /* Colour picker: our own, so it closes reliably on every browser (the built-in one stays open on Macs). */
+  .swatch { display: block; width: 52px; height: 32px; min-height: 0; padding: 3px; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--raised); cursor: pointer; }
+  .swatch span { display: block; width: 100%; height: 100%; border-radius: 3px; background: var(--c); box-shadow: inset 0 0 0 1px rgba(255,255,255,.08); }
+  .swatch:hover:not(:disabled) { border-color: var(--muted); }
+  .swatch:disabled { opacity: .5; cursor: default; }
+  .cpick { position: fixed; z-index: 50; width: 264px; display: grid; gap: var(--s3); padding: var(--s3); background: var(--surface); border: 1px solid var(--line); border-radius: var(--r); box-shadow: 0 18px 40px rgba(0,0,0,.55); }
+  .cpick-head { display: flex; justify-content: space-between; align-items: baseline; font-size: .95rem; font-weight: 700; }
+  .cpick-sv { position: relative; height: 150px; border-radius: var(--r-sm); cursor: crosshair; touch-action: none;
+    background: linear-gradient(to top, #000, transparent), linear-gradient(to right, #fff, hsl(var(--h) 100% 50%)); }
+  .cpick-hue { position: relative; height: 16px; border-radius: 8px; cursor: pointer; touch-action: none;
+    background: linear-gradient(to right, #f00, #ff0, #0f0, #0ff, #00f, #f0f, #f00); }
+  .cpick-dot { position: absolute; width: 16px; height: 16px; margin: -8px 0 0 -8px; border-radius: 50%; border: 2px solid #fff; box-shadow: 0 0 0 1px rgba(0,0,0,.5); pointer-events: none; }
+  .cpick-hue .cpick-dot { top: 50%; }
+  .cpick-swatches { display: grid; grid-template-columns: repeat(8, 1fr); gap: 6px; }
+  .cpick-swatches button { display: block; width: 100%; aspect-ratio: 1; min-height: 0; padding: 0; border: 1px solid rgba(255,255,255,.12); border-radius: 4px; background: var(--c); cursor: pointer; }
+  .cpick-swatches button:hover, .cpick-swatches button:focus-visible { outline: 2px solid var(--ink); outline-offset: 1px; }
+  .cpick-foot { display: flex; gap: var(--s2); align-items: center; }
+  .cpick-foot input { width: 100%; height: 34px; font: inherit; font-size: .95rem; padding: 0 8px; color: var(--ink); background: var(--raised); border: 1px solid var(--line); border-radius: var(--r-sm); }
+  .cpick-foot button { font: inherit; font-weight: 700; min-height: 34px; padding: 0 16px; color: #fff; background: var(--accent); border: 0; border-radius: var(--r-sm); cursor: pointer; }
+  .cpick-foot button:hover { background: var(--accent-hi); }
+  output { color: var(--muted); font-size: .85rem; width: 3ch; text-align: right; }
+
+  button, .button { font: 700 1rem/1 var(--font); color: var(--ink); background: var(--raised); border: 1px solid var(--line); border-radius: var(--r-sm); padding: 0 var(--s4); min-height: 44px; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: var(--s2); text-decoration: none; transition: background .15s, border-color .15s; }
+  button:hover, .button:hover { border-color: var(--muted); }
+  button:focus-visible, .button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  button:disabled { opacity: .45; cursor: not-allowed; border-color: var(--line); }
+  .primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .primary:hover { background: var(--accent-hi); border-color: var(--accent-hi); }
+  .primary:disabled { background: var(--raised); color: var(--muted); }
+  .quiet { background: transparent; }
+  .wide { width: 100%; }
+  svg.i { width: 18px; height: 18px; stroke: currentColor; fill: none; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+
+  .needs { margin: 0; padding-left: 1.1em; color: var(--warn); font-size: .94rem; }
+  progress { width: 100%; height: 10px; accent-color: var(--accent); }
+  .result video { width: 100%; border-radius: var(--r-sm); background: #000; aspect-ratio: 16 / 9; }
+  .stack { display: grid; gap: var(--s2); }
+  .problem { color: var(--bad); }
+  @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>The Sound Room - Visualizer</h1>
+  <p class="help">Turn your song and cover into a 1080p winter video for the broadcast. Everything happens in this browser tab.</p>
+</header>
+
+<main>
+  <section id="preview" aria-label="Preview">
+    <div class="frame">
+      <canvas id="stage" width="1920" height="1080" aria-label="Preview of your video"></canvas>
+      <div class="empty" id="empty">
+        <h2>Add your song and cover picture</h2>
+        <p class="help">Your cover is the heart of every scene. Once it's in, you'll see it here and in every scene below.</p>
+      </div>
+    </div>
+    <div class="transport">
+      <button id="play" disabled><svg class="i" viewBox="0 0 24 24"><path d="M7 5l12 7-12 7z"/></svg><span>Play</span></button>
+      <span class="meta num" id="clock">No song yet</span>
+    </div>
+
+  </section>
+
+  <section id="scenes" aria-label="Scenes">
+    <div class="sheet-head">
+      <h2>Pick a scene</h2>
+      <p class="help" id="sheetHelp">Add your cover to see each scene with it.</p>
+    </div>
+    <div class="sheet" id="sheet" role="group" aria-label="Scenes"></div>
+  </section>
+
+  <div class="side">
+  <aside id="inputs" aria-label="Your song and cover">
+    <div class="step">
+      <div class="step-head"><h2>1. Your song</h2><span class="badge need" id="songBadge">Needed</span></div>
+      <label class="drop" id="songDrop">
+        <input type="file" id="song" accept=".mp3,audio/mpeg">
+        <span class="thumb"><svg viewBox="0 0 24 24"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/></svg></span>
+        <span><strong id="songName">Choose your song</strong><span class="help">MP3 only</span></span>
+      </label>
+      <p class="note" id="songNote" hidden></p>
+    </div>
+
+    <div class="step">
+      <div class="step-head"><h2>2. Your cover picture</h2><span class="badge need" id="coverBadge">Needed</span></div>
+      <label class="drop" id="coverDrop">
+        <input type="file" id="cover" accept="image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp">
+        <span class="thumb" id="coverThumb"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="9" cy="9" r="2"/><path d="M21 15l-5-5L5 21"/></svg></span>
+        <span><strong id="coverName">Choose your cover</strong><span class="help">JPEG or PNG, square works best. Required: it's what makes the video yours.</span></span>
+      </label>
+      <p class="note" id="coverNote" hidden></p>
+    </div>
+  </aside>
+  <aside id="work" aria-label="Adjust and make your video">
+
+    <div class="step">
+      <div class="step-head"><h2 id="lookName">3. Adjust</h2><button class="quiet" id="reset" title="Put this scene's settings back to how it comes">Reset</button></div>
+      <p class="help" id="lookAbout"></p>
+      <div class="stack" id="opts"></div>
+    </div>
+
+    <div class="step" id="make" aria-live="polite">
+      <div class="step-head"><h2>4. Make your video</h2></div>
+      <p class="help">1920×1080 MP4, the full length of your song, with no text: the broadcast adds its own titles.</p>
+      <ul class="needs" id="needs"></ul>
+      <button class="primary wide" id="go" disabled>Make my video</button>
+      <p class="problem" id="problem" hidden></p>
+    </div>
+  </aside>
+  </div>
+</main>
+
+<script type="module">
+import * as vis from "./visualizer/engine.js";
+import { CHRISTMAS_LOOKS } from "./visualizer/christmas/index.js";
+
+const $ = (id) => document.getElementById(id);
+const SUBMIT_URL = "https://upload.thesoundroom.link/shows/flagship/submit";
+const MAX_SECONDS = 15 * 60;            // The Sound Room takes videos up to 15:00
+const MIN_COVER = 800;                   // smaller covers work but look soft at 1080p
+
+const canvas = $("stage");
+let st = null, live = null, audio = null;
+let songFile = null, songSeconds = 0, coverUrl = "", coverName = "";
+let lookId = CHRISTMAS_LOOKS[0].id, busy = false, made = null, madeUrl = "";
+const opts = {};
+const thumbs = {};
+let thumbRun = 0;
+
+const fmt = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
+const note = (id, text, kind = "") => { const el = $(id); el.hidden = !text; el.textContent = text || ""; el.className = "note " + kind; };
+const problem = (text) => { $("problem").hidden = !text; $("problem").textContent = text || ""; };
+const playIcon = '<svg class="i" viewBox="0 0 24 24"><path d="M7 5l12 7-12 7z"/></svg><span>Play</span>';
+const pauseIcon = '<svg class="i" viewBox="0 0 24 24"><path d="M8 5v14M16 5v14"/></svg><span>Pause</span>';
+
+const cantMake = await vis.canMake();
+// Phones and tablets: lighter scene thumbnails, keep the screen awake while making, offer the share sheet.
+const touch = matchMedia("(pointer: coarse)").matches;
+let wake = null;
+const keepAwake = async () => { try { wake = await navigator.wakeLock?.request("screen"); } catch { wake = null; } };
+const letSleep = () => { wake?.release?.().catch(() => {}); wake = null; };
+document.addEventListener("visibilitychange", () => { if (busy && document.visibilityState === "visible") keepAwake(); });
+
+// ---- The stage ---------------------------------------------------------------------------------
+async function rebuild() {
+  if (live) { live.stop(); live = null; }
+  if (st) st.dispose();
+  st = await vis.stage(canvas, { cover: coverUrl, name: "" });
+  st.setLook(lookId);
+  st.title("", "", false);                       // never any words on the video
+  audio = songFile ? new Audio(URL.createObjectURL(songFile)) : new Audio();
+  audio.loop = true;
+  audio.ontimeupdate = () => { if (songFile) $("clock").textContent = `${fmt(audio.currentTime)} / ${fmt(songSeconds)}`; };
+  live = vis.preview(st, audio, () => opts[lookId]);
+  $("play").innerHTML = playIcon;
+  $("play").disabled = !songFile || busy;
+  $("empty").hidden = !!(songFile && coverUrl);
+}
+
+// ---- The cover: cropped to a centred square so no scene ever stretches it -------------------
+async function takeCover(file) {
+  if (!file) return;
+  if (!/^image\/(jpeg|png|webp)$/.test(file.type)) { note("coverNote", "That file isn't a JPEG, PNG or WebP picture. Choose a picture file.", "bad"); return; }
+  const img = new Image(), raw = URL.createObjectURL(file);
+  try { img.src = raw; await img.decode(); }
+  catch { URL.revokeObjectURL(raw); note("coverNote", "That picture couldn't be opened. Try saving it again as a JPEG.", "bad"); return; }
+  const side = Math.min(img.naturalWidth, img.naturalHeight), out = Math.min(2048, side);
+  const c = Object.assign(document.createElement("canvas"), { width: out, height: out });
+  c.getContext("2d").drawImage(img, (img.naturalWidth - side) / 2, (img.naturalHeight - side) / 2, side, side, 0, 0, out, out);
+  URL.revokeObjectURL(raw);
+  const blob = await new Promise((r) => c.toBlob(r, "image/jpeg", 0.92));
+  if (coverUrl) URL.revokeObjectURL(coverUrl);
+  coverUrl = URL.createObjectURL(blob); coverName = file.name;
+  $("coverThumb").innerHTML = `<img alt="" src="${coverUrl}">`;
+  $("coverName").textContent = file.name;
+  const square = Math.abs(img.naturalWidth - img.naturalHeight) < 4;
+  if (side < MIN_COVER) note("coverNote", `This picture is ${side}px across, so it may look soft in a 1080p video. ${MIN_COVER}px or more looks best.`, "warn");
+  else if (!square) note("coverNote", "Your picture isn't square, so the middle square of it is used.", "");
+  else note("coverNote", "");
+  await rebuild();
+  drawThumbs();
+  refresh();
+}
+
+// ---- The song ---------------------------------------------------------------------------------
+async function takeSong(file) {
+  if (!file) return;
+  if (!/\.mp3$/i.test(file.name) && file.type !== "audio/mpeg") { note("songNote", "Songs need to be MP3 files. Export or convert your song to MP3 and choose it again.", "bad"); return; }
+  const probe = new Audio(URL.createObjectURL(file));
+  const ok = await new Promise((r) => { probe.onloadedmetadata = () => r(true); probe.onerror = () => r(false); });
+  URL.revokeObjectURL(probe.src);
+  if (!ok) { note("songNote", "That MP3 couldn't be played. It may be damaged: try exporting it again.", "bad"); return; }
+  songFile = file; songSeconds = probe.duration;
+  $("songName").textContent = file.name;
+  $("clock").textContent = `0:00 / ${fmt(songSeconds)}`;
+  if (songSeconds > MAX_SECONDS) note("songNote", `This song is ${fmt(songSeconds)}. The Sound Room takes videos up to 15:00, so you can make and download it, but not submit it.`, "warn");
+  else note("songNote", `${fmt(songSeconds)} long. The video will be the same length.`, "");
+  await rebuild();
+  refresh();
+}
+
+// ---- Scene contact sheet: every scene drawn with your cover ----------------------------------
+function drawSheet() {
+  $("sheet").replaceChildren(...CHRISTMAS_LOOKS.map((l) => {
+    const b = document.createElement("button");
+    b.className = "scene"; b.type = "button";
+    b.setAttribute("aria-pressed", String(l.id === lookId));
+    b.setAttribute("aria-disabled", String(busy));
+    b.innerHTML = `<span class="pic">${thumbs[l.id] ? `<img alt="" src="${thumbs[l.id]}">` : `<span>${coverUrl ? "Drawing…" : "Your cover goes here"}</span>`}</span><span class="name"></span><span class="about"></span>`;
+    b.querySelector(".name").textContent = l.name;
+    b.querySelector(".about").textContent = l.about;
+    b.onclick = () => { if (busy) return; lookId = l.id; st.setLook(lookId); drawSheet(); drawOpts(); };
+    return b;
+  }));
+}
+
+// Simulated slow music, so the thumbnails show each scene settled and glowing.
+function fake(t, dt, f) {
+  const ph = (t * 1.4) % 1, kick = Math.exp(-ph * 7);
+  f.t = t; f.dt = dt; f.bass = 0.35 + 0.4 * kick; f.mid = 0.45; f.high = 0.35; f.level = 0.45;
+  f.hit = ph < dt * 1.4; f.beat = f.hit ? 1 : f.beat * Math.exp(-dt * 6);
+  for (let i = 0; i < 64; i++) f.spectrum[i] = Math.max(0, (i < 8 ? f.bass : f.mid) * (0.85 - i / 90) * (0.8 + 0.2 * Math.sin(i * 0.9)));
+  for (let i = 0; i < 256; i++) f.wave[i] = Math.sin(i * 0.15 + t * 6) * 0.3;
+  return f;
+}
+async function drawThumbs() {
+  const run = ++thumbRun;
+  for (const k in thumbs) delete thumbs[k];
+  drawSheet();
+  $("sheetHelp").textContent = "Drawing each scene with your cover…";
+  const big = Object.assign(document.createElement("canvas"), { width: 1920, height: 1080 });
+  const small = Object.assign(document.createElement("canvas"), { width: 480, height: 270 });
+  const tst = await vis.stage(big, { cover: coverUrl, name: "" });
+  tst.title("", "", false);
+  for (const l of CHRISTMAS_LOOKS) {
+    if (run !== thumbRun || busy) break;
+    tst.setLook(l.id);
+    const f = { beat: 0, spectrum: new Float32Array(64), wave: new Float32Array(256) }, o = vis.defaults(l);
+    const n = touch ? 50 : 150;
+    for (let i = 0; i < n; i++) tst.draw(fake(i / 30 * (150 / n), 1 / 30 * (150 / n), f), o);
+    small.getContext("2d").drawImage(big, 0, 0, 480, 270);
+    thumbs[l.id] = small.toDataURL("image/jpeg", 0.82);
+    drawSheet();
+    await new Promise((r) => setTimeout(r, 0));
+  }
+  tst.dispose();
+  if (run === thumbRun) $("sheetHelp").textContent = "Each scene, with your cover. Pick one to preview it with your song.";
+}
+
+// ---- Colour picker ----------------------------------------------------------------------------
+// The browser's own picker stays open on Macs (Safari's Colors window never closes by itself), so
+// this small one is used instead: pick a swatch, or drag, then it closes on Done, Esc or a click
+// outside. Changes show in the preview as you drag.
+const SWATCHES = ["#ffffff", "#fff1d6", "#f3d9a4", "#ffe6bd", "#f0c987", "#d9a441", "#c98a52", "#ffb866",
+                  "#dfe8f2", "#a9c7e8", "#6f8fb8", "#3d5a80", "#c8323c", "#8e1f2a", "#2f9e5a", "#1f5e3c"];
+const hexToHsv = (hex) => {
+  const n = parseInt(hex.slice(1), 16), r = (n >> 16 & 255) / 255, g = (n >> 8 & 255) / 255, b = (n & 255) / 255;
+  const mx = Math.max(r, g, b), d = mx - Math.min(r, g, b);
+  let h = 0;
+  if (d) h = mx === r ? ((g - b) / d) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4;
+  return { h: (h * 60 + 360) % 360, s: mx ? d / mx : 0, v: mx };
+};
+const hsvToHex = ({ h, s, v }) => {
+  const f = (k) => { const x = (k + h / 60) % 6; return v - v * s * Math.max(0, Math.min(x, 4 - x, 1)); };
+  return "#" + [f(5), f(3), f(1)].map((c) => Math.round(c * 255).toString(16).padStart(2, "0")).join("");
+};
+let closePicker = null;
+function openPicker(button, title, get, set, fallback) {
+  if (closePicker) closePicker();
+  let hsv = hexToHsv(get());
+  const box = document.createElement("div");
+  box.className = "cpick"; box.setAttribute("role", "dialog"); box.setAttribute("aria-label", title);
+  box.innerHTML = `<div class="cpick-head"><span></span><span class="help">Esc to close</span></div>
+    <div class="cpick-sv" aria-hidden="true"><i class="cpick-dot"></i></div>
+    <div class="cpick-hue" aria-hidden="true"><i class="cpick-dot"></i></div>
+    <div class="cpick-swatches"></div>
+    <div class="cpick-foot"><input aria-label="Colour code" spellcheck="false" maxlength="7"><button type="button">Done</button></div>`;
+  box.querySelector(".cpick-head span").textContent = title;
+  const sv = box.querySelector(".cpick-sv"), hue = box.querySelector(".cpick-hue"), hex = box.querySelector("input");
+  const paint = (fromHex) => {
+    const value = hsvToHex(hsv);
+    sv.style.setProperty("--h", hsv.h);
+    sv.firstChild.style.left = hsv.s * 100 + "%"; sv.firstChild.style.top = (1 - hsv.v) * 100 + "%";
+    hue.firstChild.style.left = hsv.h / 360 * 100 + "%";
+    if (!fromHex) hex.value = value;
+    button.style.setProperty("--c", value);
+    button.setAttribute("aria-label", `${title}: ${value}`);
+    set(value);
+  };
+  const choose = (value) => { hsv = hexToHsv(value); paint(); close(); };
+  const sw = box.querySelector(".cpick-swatches");
+  for (const c of [fallback, ...SWATCHES.filter((x) => x !== fallback)].slice(0, 16)) {
+    const b = document.createElement("button");
+    b.type = "button"; b.style.setProperty("--c", c);
+    b.title = c === fallback ? `${c} (the scene's own colour)` : c;
+    b.setAttribute("aria-label", b.title);
+    b.onclick = () => choose(c);
+    sw.append(b);
+  }
+  const drag = (el, apply) => el.addEventListener("pointerdown", (e) => {
+    el.setPointerCapture(e.pointerId);
+    const move = (ev) => { const r = el.getBoundingClientRect(); apply(Math.min(1, Math.max(0, (ev.clientX - r.left) / r.width)), Math.min(1, Math.max(0, (ev.clientY - r.top) / r.height))); paint(); };
+    move(e);
+    el.onpointermove = move;
+    el.onpointerup = el.onpointercancel = () => { el.onpointermove = null; };
+  });
+  drag(sv, (x, y) => { hsv.s = x; hsv.v = 1 - y; });
+  drag(hue, (x) => { hsv.h = x * 359.9; });
+  hex.oninput = () => { const v = hex.value.trim().replace(/^#?/, "#"); if (/^#[0-9a-f]{6}$/i.test(v)) { hsv = hexToHsv(v.toLowerCase()); paint(true); } };
+  hex.onkeydown = (e) => { if (e.key === "Enter") close(); };
+  box.querySelector(".cpick-foot button").onclick = () => close();
+  document.body.append(box);
+  // Below the colour box if it fits, otherwise above; kept inside the window, and following the box
+  // when the page scrolls or resizes (a phone keyboard opening does both).
+  const place = () => {
+    const r = button.getBoundingClientRect(), bw = box.offsetWidth, bh = box.offsetHeight;
+    const left = Math.min(Math.max(8, r.left), innerWidth - bw - 8);
+    const top = r.bottom + 6 + bh <= innerHeight - 8 ? r.bottom + 6 : Math.max(8, r.top - 6 - bh);
+    box.style.left = left + "px"; box.style.top = top + "px";
+  };
+  place(); paint();
+  const outside = (e) => { if (!box.contains(e.target) && e.target !== button && !button.contains(e.target)) close(); };
+  const key = (e) => { if (e.key === "Escape") { e.preventDefault(); close(); button.focus(); } };
+  const close = () => {
+    box.remove(); closePicker = null;
+    document.removeEventListener("pointerdown", outside, true); document.removeEventListener("keydown", key, true);
+    removeEventListener("resize", place); removeEventListener("scroll", place, true);
+    button.setAttribute("aria-expanded", "false");
+  };
+  setTimeout(() => {   // after the click that opened it
+    document.addEventListener("pointerdown", outside, true); document.addEventListener("keydown", key, true);
+    addEventListener("resize", place); addEventListener("scroll", place, true);
+  });
+  button.setAttribute("aria-expanded", "true");
+  closePicker = close;
+  sw.firstChild.focus({ preventScroll: true });
+}
+
+// ---- Settings ---------------------------------------------------------------------------------
+function drawOpts() {
+  if (closePicker) closePicker();
+  const look = CHRISTMAS_LOOKS.find((l) => l.id === lookId);
+  opts[lookId] = opts[lookId] || vis.defaults(look);
+  $("lookName").textContent = `3. Adjust ${look.name}`;
+  $("lookAbout").textContent = look.about;
+  $("opts").replaceChildren(...look.options.map((o) => {
+    const label = document.createElement(o.type === "color" ? "div" : "label"), row = document.createElement("span"), input = document.createElement("input");
+    label.className = "field"; row.className = "row";
+    label.append(o.label);
+    input.disabled = busy;
+    if (o.type === "color") {
+      const id = lookId, b = document.createElement("button");
+      b.type = "button"; b.className = "swatch"; b.disabled = busy;
+      b.setAttribute("aria-haspopup", "dialog"); b.setAttribute("aria-expanded", "false");
+      b.setAttribute("aria-label", `${o.label}: ${opts[id][o.key]}`);
+      b.style.setProperty("--c", opts[id][o.key]); b.append(document.createElement("span"));
+      b.onclick = () => {
+        if (b.getAttribute("aria-expanded") === "true") { closePicker && closePicker(); return; }
+        openPicker(b, o.label, () => opts[id][o.key], (v) => { opts[id][o.key] = v; }, vis.defaults(look)[o.key]);
+      };
+      row.append(b);
+    } else {
+      const out = document.createElement("output"); out.className = "num";
+      input.type = "range"; input.min = o.min; input.max = o.max; input.step = o.step || 0.01; input.value = opts[lookId][o.key];
+      const show = () => { out.textContent = Number(input.value).toFixed(1); };
+      input.oninput = () => { opts[lookId][o.key] = Number(input.value); show(); };
+      show(); row.append(input, out);
+    }
+    label.append(row);
+    return label;
+  }));
+}
+
+// ---- What's still needed, and the Make button --------------------------------------------------
+function refresh() {
+  const needs = [];
+  if (!songFile) needs.push("Add your song.");
+  if (!coverUrl) needs.push("Add your cover picture. Every video needs one: it's what makes the scene yours.");
+  if (cantMake) needs.push(cantMake);
+  $("needs").replaceChildren(...needs.map((t) => Object.assign(document.createElement("li"), { textContent: t })));
+  $("needs").hidden = !needs.length || busy;
+  $("go").disabled = !!needs.length || busy;
+  $("songBadge").textContent = songFile ? "Added" : "Needed"; $("songBadge").className = "badge " + (songFile ? "done" : "need");
+  $("coverBadge").textContent = coverUrl ? "Added" : "Needed"; $("coverBadge").className = "badge " + (coverUrl ? "done" : "need");
+  $("reset").disabled = busy;
+}
+
+async function make() {
+  if (!songFile || !coverUrl) { refresh(); return; }       // the cover is required, always
+  problem("");
+  busy = true; thumbRun++; live.stop(); live = null;
+  drawSheet(); drawOpts(); refresh();
+  $("play").disabled = true;
+  const box = $("make"), head = box.querySelector(".step-head").outerHTML;
+  const bar = document.createElement("progress"), status = document.createElement("p"), stop = document.createElement("button");
+  bar.max = 100; status.className = "help num"; status.textContent = "Starting…"; stop.textContent = "Stop";
+  const signal = { aborted: false };
+  stop.onclick = () => { signal.aborted = true; stop.disabled = true; status.textContent = "Stopping…"; };
+  box.innerHTML = head; box.append(bar, status, stop);
+  const started = Date.now();
+  await keepAwake();
+  let wentAway = false;
+  const away = () => { if (document.visibilityState === "hidden") wentAway = true; };
+  document.addEventListener("visibilitychange", away);
+  try {
+    made = await vis.render({
+      st, lookId, opts: opts[lookId], songBytes: await songFile.arrayBuffer(),
+      fileName: (songFile.name.replace(/\.[^.]+$/, "") || "song") + " - visualizer.mp4", signal,
+      onProgress: (p) => {
+        bar.value = Math.round(p * 100);
+        const left = p > 0.03 ? Math.round(((Date.now() - started) / p) * (1 - p) / 1000) : null;
+        status.textContent = `${Math.round(p * 100)}%` + (left === null ? "" : `, about ${left > 90 ? Math.round(left / 60) + " minutes" : Math.max(5, left) + " seconds"} left`) + (touch ? ". Keep this screen on and this tab open: switching apps pauses it." : ". Keep this tab open.") + (wentAway ? " (It paused while you were away; it carries on now.)" : "");
+      },
+    });
+    if (madeUrl) URL.revokeObjectURL(madeUrl);
+    madeUrl = URL.createObjectURL(made);
+    showResult(head);
+  } catch (e) {
+    restoreMake(head);
+    if (e.message !== "stopped") problem("The video couldn't be made: " + e.message + ". Try again, or try Chrome or Edge on a computer.");
+  }
+  letSleep(); document.removeEventListener("visibilitychange", away);
+  busy = false;
+  await rebuild(); drawSheet(); drawOpts(); refresh();
+  if (Object.keys(thumbs).length < CHRISTMAS_LOOKS.length && coverUrl) drawThumbs();
+}
+
+function restoreMake(head) {
+  const box = $("make");
+  box.innerHTML = head + `<p class="help">1920×1080 MP4, the full length of your song, with no text: the broadcast adds its own titles.</p><ul class="needs" id="needs"></ul><button class="primary wide" id="go">Make my video</button><p class="problem" id="problem" hidden></p>`;
+  $("go").onclick = make;
+}
+
+function showResult(head) {
+  const box = $("make"), tooLong = songSeconds > MAX_SECONDS;
+  box.innerHTML = head;
+  const wrap = document.createElement("div"); wrap.className = "result stack";
+  const video = Object.assign(document.createElement("video"), { src: madeUrl, controls: true, playsInline: true });
+  const done = Object.assign(document.createElement("p"), { className: "note ok num", textContent: `Your video is ready: ${fmt(songSeconds)}, ${(made.size / 1e6).toFixed(0)} MB.` });
+  const save = Object.assign(document.createElement("a"), { href: madeUrl, download: made.name, className: "button primary wide" });
+  save.innerHTML = '<svg class="i" viewBox="0 0 24 24"><path d="M12 4v12M6 10l6 6 6-6M4 20h16"/></svg><span>Download the MP4</span>';
+  const submit = document.createElement("button"); submit.className = "wide";
+  submit.innerHTML = '<svg class="i" viewBox="0 0 24 24"><path d="M12 20V8M6 14l6-6 6 6M4 4h16"/></svg><span>Submit to The Sound Room</span>';
+  const how = Object.assign(document.createElement("p"), { className: "help" });
+  if (tooLong) { submit.disabled = true; how.textContent = "This video is longer than 15:00, so The Sound Room can't take it."; }
+  else how.textContent = "This downloads your video, then opens The Sound Room's submit page in a new tab. Upload the downloaded file there.";
+  submit.onclick = () => {
+    const a = Object.assign(document.createElement("a"), { href: madeUrl, download: made.name }); a.click();
+    window.open(SUBMIT_URL, "_blank", "noopener");
+  };
+  const again = Object.assign(document.createElement("button"), { className: "quiet wide", textContent: "Change something and make it again" });
+  again.onclick = () => { restoreMake(head); refresh(); };
+  const items = [done, video, save];
+  // On phones, the share sheet saves straight to Photos or Files.
+  const file = new File([made], made.name, { type: "video/mp4" });
+  if (navigator.canShare?.({ files: [file] })) {
+    const share = document.createElement("button"); share.className = "wide";
+    share.innerHTML = '<svg class="i" viewBox="0 0 24 24"><path d="M12 3v12M7 8l5-5 5 5M5 13v7h14v-7"/></svg><span>Save to this device</span>';
+    share.onclick = () => navigator.share({ files: [file] }).catch(() => {});
+    items.push(share);
+  }
+  wrap.append(...items, submit, how, again);
+  box.append(wrap);
+  // Other code on the site can listen for this and take the file.
+  window.dispatchEvent(new CustomEvent("visualizer:made", { detail: { file: made, look: lookId } }));
+}
+
+// ---- Wiring -------------------------------------------------------------------------------------
+$("song").onchange = (e) => takeSong(e.target.files[0]);
+$("cover").onchange = (e) => takeCover(e.target.files[0]);
+for (const [dropId, take] of [["songDrop", takeSong], ["coverDrop", takeCover]]) {
+  const d = $(dropId);
+  d.addEventListener("dragover", (e) => { e.preventDefault(); d.classList.add("over"); });
+  d.addEventListener("dragleave", () => d.classList.remove("over"));
+  d.addEventListener("drop", (e) => { e.preventDefault(); d.classList.remove("over"); if (!busy) take(e.dataTransfer.files[0]); });
+}
+$("play").onclick = async () => {
+  if (audio.paused) { await live.start().catch((e) => problem("The song couldn't play: " + e.message)); $("play").innerHTML = pauseIcon; }
+  else { live.pause(); $("play").innerHTML = playIcon; }
+};
+$("reset").onclick = async () => {
+  delete opts[lookId]; drawOpts();
+  await rebuild();
+  if (songFile) $("clock").textContent = `0:00 / ${fmt(songSeconds)}`;
+};
+$("go").onclick = make;
+
+drawSheet(); drawOpts(); refresh();
+await rebuild();
+</script>
+</body>
+</html>
