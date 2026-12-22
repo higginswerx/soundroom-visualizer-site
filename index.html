@@ -40,10 +40,10 @@
   header { display: flex; align-items: baseline; gap: var(--s3); flex-wrap: wrap; padding: var(--s4) var(--s5); border-bottom: 1px solid var(--line); }
   header .help { flex: 1 1 auto; }
 
-  main { max-width: 1480px; margin: 0 auto; padding: var(--s5); display: grid; grid-template-columns: minmax(0, 1fr) 360px; grid-template-areas: "preview side" "scenes side"; column-gap: var(--s5); align-items: start; }
+  main { max-width: 1480px; margin: 0 auto; padding: var(--s5); display: grid; grid-template-columns: minmax(0, 1fr) 360px; grid-template-areas: "preview side" "scenes side"; grid-template-rows: auto 1fr; column-gap: var(--s5); align-items: start; }
   #preview { grid-area: preview; } #scenes { grid-area: scenes; } .side { grid-area: side; position: sticky; top: var(--s4); display: grid; gap: var(--s3); }
   @media (max-width: 980px) {
-    main { grid-template-columns: 1fr; grid-template-areas: "preview" "inputs" "scenes" "work"; padding: var(--s4); row-gap: var(--s4); }
+    main { grid-template-columns: 1fr; grid-template-rows: none; grid-template-areas: "preview" "inputs" "scenes" "work"; padding: var(--s4); row-gap: var(--s4); }
     .side { display: contents; } #inputs { grid-area: inputs; } #work { grid-area: work; }
   }
 
@@ -224,7 +224,7 @@ let thumbRun = 0;
 
 const fmt = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
 const note = (id, text, kind = "") => { const el = $(id); el.hidden = !text; el.textContent = text || ""; el.className = "note " + kind; };
-const problem = (text) => { $("problem").hidden = !text; $("problem").textContent = text || ""; };
+const problem = (text) => { if (!$("problem")) return; $("problem").hidden = !text; $("problem").textContent = text || ""; };
 const playIcon = '<svg class="i" viewBox="0 0 24 24"><path d="M7 5l12 7-12 7z"/></svg><span>Play</span>';
 const pauseIcon = '<svg class="i" viewBox="0 0 24 24"><path d="M8 5v14M16 5v14"/></svg><span>Pause</span>';
 
@@ -472,9 +472,12 @@ function refresh() {
   if (!songFile) needs.push("Add your song.");
   if (!coverUrl) needs.push("Add your cover picture. Every video needs one: it's what makes the scene yours.");
   if (cantMake) needs.push(cantMake);
-  $("needs").replaceChildren(...needs.map((t) => Object.assign(document.createElement("li"), { textContent: t })));
-  $("needs").hidden = !needs.length || busy;
-  $("go").disabled = !!needs.length || busy;
+  // The list and the button are swapped out while a video is being made and while its result is showing.
+  if ($("needs")) {
+    $("needs").replaceChildren(...needs.map((t) => Object.assign(document.createElement("li"), { textContent: t })));
+    $("needs").hidden = !needs.length || busy;
+    $("go").disabled = !!needs.length || busy;
+  }
   $("songBadge").textContent = songFile ? "Added" : "Needed"; $("songBadge").className = "badge " + (songFile ? "done" : "need");
   $("coverBadge").textContent = coverUrl ? "Added" : "Needed"; $("coverBadge").className = "badge " + (coverUrl ? "done" : "need");
   $("reset").disabled = busy;
